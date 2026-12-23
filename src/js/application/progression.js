@@ -52,6 +52,7 @@
                     this.introRemaining = Math.max(0, this.introRemaining - dt)
                     if (this.introRemaining === 0) {
                         this.waveStage = this.rules.transitionWaveStage(this.waveStage, events.INTRO_COMPLETED)
+                        this.beginEncounterLevel?.(this.difficulty)
                     }
                     return
                 }
@@ -72,7 +73,7 @@
                         this.waveStage = this.rules.transitionWaveStage(this.waveStage, events.RECOVERY_COMPLETED)
                         this.levelUpTimer = 0
                         this.bannerMessage = null
-                        this.fillEnemySlots()
+                        if (!this.beginEncounterLevel?.(this.difficulty)) this.fillEnemySlots()
                     }
                     return
                 }
@@ -96,13 +97,14 @@
                 this.applyWaveProfile()
                 this.playLevelUpSound()
                 if (this.difficulty === this.nextBossAt) {
+                    this.stopEncounterDirector?.()
                     this.waveStage = this.rules.transitionWaveStage(this.waveStage, events.BOSS_REQUESTED)
                     this.pendingSpawns = []
                     this.refreshEnemyCount()
                     this.tryStartBoss()
                 } else {
                     this.setBanner('NIVEL ' + this.difficulty, 2.5)
-                    this.fillEnemySlots()
+                    if (!this.beginEncounterLevel?.(this.difficulty)) this.fillEnemySlots()
                 }
             },
 
@@ -117,7 +119,7 @@
 
             beginBossEncounter: function () {
                 if (Object.keys(this.enemies).length) throw new Error('Boss entry requires a cleared field')
-                this.releaseIncursion()
+                this.stopEncounterDirector?.()
                 // The final UFO was defeated; no old volley enters the encounter.
                 this.waveStage = this.rules.transitionWaveStage(this.waveStage, events.BOSS_STARTED)
                 this.safeCorridor = null
@@ -135,7 +137,6 @@
             },
 
             endBossEncounter: function () {
-                this.releaseIncursion()
                 this.waveStage = this.rules.transitionWaveStage(this.waveStage, events.BOSS_DEFEATED)
                 this.safeCorridor = null
                 this.enemyAttackCooldown = 0

@@ -5,7 +5,8 @@
         storage: app.storage, settings: app.settings, rules: app.domain,
         platform: app.createBrowser(), randomFloat: Math.random })
     Object.assign(Game, app.createInput(Game), app.createAudio(Game), app.createHud(Game),
-        app.createViewport(Game), app.createWaves(Game), app.createSpawning(Game), app.createMovement(Game),
+        app.createViewport(Game), app.createWaves(Game), app.createEncounterDirector(Game),
+        app.createSpawning(Game), app.createMovement(Game),
         app.createAttacks(Game), app.createSimulation(Game), app.createScene(Game),
         app.createEntityRenderer(Game), app.createMedia(Game))
     if (app.createEnergySystem) Object.assign(Game, app.createEnergySystem(Game))

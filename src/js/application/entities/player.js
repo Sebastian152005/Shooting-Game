@@ -28,9 +28,16 @@
             this.sprite       = 'player'
         }
 
-        Player.prototype.die = function () {
+        Player.prototype.die = function (source = null) {
             if (Game.isGameOver) return
             if (Game.life < Game.maxLives) {
+                Game.damageCue = {
+                    color: source?.color || '#FF4D25',
+                    attackType: source?.attackType || 'collision',
+                    sourceX: Number.isFinite(source?.x) ? source.x + (source.width || 0) / 2 : this.x + this.width / 2,
+                    remaining: 0.42,
+                    duration: 0.42
+                }
                 Game.playHitSound()
                 Game.invincibleMode(2000)
                 Game.life++
@@ -87,7 +94,7 @@
 
             for (let i in Game.enemyBullets) {
                 if (Game.collision(Game.enemyBullets[i], this) && !this.invincible) {
-                    this.die()
+                    this.die(Game.enemyBullets[i])
                     delete Game.enemyBullets[i]
                     if (Game.isGameOver) break
                 }

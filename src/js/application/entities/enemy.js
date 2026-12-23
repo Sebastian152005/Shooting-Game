@@ -9,22 +9,21 @@
             this.entryKind = position?.entryKind || 'top'
             this.entryPathBounds = position?.entryPathBounds || null
             this.roleHint = position?.roleHint || null
+            this.patternHint = position?.patternHint || null
+            this.encounterId = position?.encounterId || null
             this.entering = true
             this.y = position ? position.y : -this.height - Game.config.progression.enemySeparation
             this.dead   = false
             this.index  = Game.enemyIndex
             Game.enemies[Game.enemyIndex] = this
             Game.enemyIndex++
-            this.movingLeft = Game.randomFloat() < 0.5
+            this.movingLeft = typeof position?.movingLeft === 'boolean'
+                ? position.movingLeft : Game.randomFloat() < 0.5
             this.bank = 0
             this.entryVelocityX = 0
             this.entryVelocityY = 0
-            this.trafficRemaining = 0
-            this.trafficDirection = 0
-            this.trafficVerticalDirection = 0
-            this.trafficYielding = false
-            this.trafficLaneOffset = 0
-            this.trafficLaneTarget = 0
+            this.diveX = null
+            this.patrolDescentY = null
             this.salvo = 0
             this.pendingAttack = null
             this.attackTurn = 0
@@ -59,7 +58,8 @@
                 Game.enemyAttackCooldown = Game.config.progression.enemyAttackGap
             }
             this.profile = profile
-            this.pattern = profile.patterns[this.index % profile.patterns.length]
+            this.pattern = this.patternHint || profile.patterns[this.index % profile.patterns.length]
+            this.patternHint = null
             const preferred = this.roleHint || Game.rules.enemyRolePreference(profile, this.index)
             this.roleHint = null
             const activeRoles = Object.values(Game.enemies)
@@ -107,18 +107,16 @@
                     { x: this.entryTargetX, y: this.entryY },
                     nextElapsed, entryDuration, this.entryMotionSeed ?? this.index,
                     this.entrySway ?? Game.config.motion.entrySway, Game.view.width - this.width)
-                if (Game.canMoveEnemy(this, entry.x, entry.y)) {
-                    const horizontalChange = entry.x - this.x
-                    this.entryVelocityX = Game.dt > 0 ? horizontalChange / (Game.dt * 60) : 0
-                    this.entryVelocityY = Game.dt > 0 ? (entry.y - this.y) / (Game.dt * 60) : 0
-                    this.x = entry.x
-                    this.y = entry.y
-                    this.entryElapsed = nextElapsed
-                    const bankScale = this.archetype?.bankScale || 1
-                    this.bank += (Math.max(-0.2, Math.min(0.2,
-                        horizontalChange * 0.018 * bankScale)) - this.bank)
-                        * Math.min(1, Game.dt * Game.config.motion.bankResponse)
-                }
+                const horizontalChange = entry.x - this.x
+                this.entryVelocityX = Game.dt > 0 ? horizontalChange / (Game.dt * 60) : 0
+                this.entryVelocityY = Game.dt > 0 ? (entry.y - this.y) / (Game.dt * 60) : 0
+                this.x = entry.x
+                this.y = entry.y
+                this.entryElapsed = nextElapsed
+                const bankScale = this.archetype?.bankScale || 1
+                this.bank += (Math.max(-0.2, Math.min(0.2,
+                    horizontalChange * 0.018 * bankScale)) - this.bank)
+                    * Math.min(1, Game.dt * Game.config.motion.bankResponse)
                 if (entry.done && Math.abs(this.x - this.entryTargetX) <= 0.01
                     && Math.abs(this.y - this.entryY) <= 0.01) {
                     this.entering = false
@@ -203,7 +201,6 @@
 
         Enemy.prototype.die = function () {
             if (this.dead) return
-            Game.releaseIncursion(this)
             if (this.pendingAttack) Game.enemyAttackCooldown = Game.config.progression.enemyAttackGap
             if (this.pendingAttack?.kind === 'fan') Game.releaseFan(this)
             this.pendingAttack = null
@@ -227,7 +224,8 @@
             Game.playExplosion()
 
             Game.refreshEnemyCount()
-            if (Game.waveStage === Game.rules.WAVE_STAGES.WAVE) Game.scheduleEnemy(2000)
+            if (Game.waveStage === Game.rules.WAVE_STAGES.WAVE
+                && !Game.onEncounterEnemyDefeated?.(this)) Game.scheduleEnemy(2000)
         }
 
         Enemy.prototype.explode = function () {

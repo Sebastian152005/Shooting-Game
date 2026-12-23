@@ -43,7 +43,6 @@
         enemyAttackCooldown: Object.freeze(['progression', 'enemyAttackCooldown']),
         enemyAttackTurn: Object.freeze(['progression', 'enemyAttackTurn']),
         safeCorridor: Object.freeze(['progression', 'safeCorridor']),
-        incursion: Object.freeze(['progression', 'incursion']),
         progressionTime: Object.freeze(['progression', 'progressionTime']),
         combatPressure: Object.freeze(['progression', 'combatPressure']),
         recentDamageRemaining: Object.freeze(['progression', 'recentDamageRemaining']),
@@ -51,6 +50,8 @@
         nextDifficultyAt: Object.freeze(['progression', 'nextDifficultyAt']),
         bannerMessage: Object.freeze(['progression', 'bannerMessage']),
         bannerDuration: Object.freeze(['progression', 'bannerDuration']),
+
+        encounter: Object.freeze(['encounterDirector', 'state']),
 
         boss: Object.freeze(['bossEncounter', 'boss']),
         bossActive: Object.freeze(['bossEncounter', 'active']),
@@ -65,6 +66,7 @@
         shakeTimer: Object.freeze(['effects', 'shakeTimer']),
         blinkTimer: Object.freeze(['effects', 'blinkTimer']),
         blinkVisible: Object.freeze(['effects', 'blinkVisible']),
+        damageCue: Object.freeze(['effects', 'damageCue']),
         dt: Object.freeze(['effects', 'deltaTime']),
 
         energySpawnRemaining: Object.freeze(['environment', 'energySpawnRemaining']),
@@ -121,7 +123,6 @@
                 enemyAttackCooldown: 0,
                 enemyAttackTurn: 0,
                 safeCorridor: null,
-                incursion: null,
                 progressionTime: 0,
                 combatPressure: 0,
                 recentDamageRemaining: 0,
@@ -136,6 +137,31 @@
                 count: 0,
                 nextAt: config.firstBossLevel
             },
+            encounterDirector: {
+                state: {
+                    enabled: false,
+                    active: false,
+                    debug: false,
+                    seed: 0,
+                    cycle: 0,
+                    level: 1,
+                    elapsed: 0,
+                    identity: null,
+                    currentId: null,
+                    currentVariant: null,
+                    currentPhase: null,
+                    threatBudget: 0,
+                    estimatedThreat: 0,
+                    defeated: 0,
+                    lastPeakAt: null,
+                    cueRemaining: 0,
+                    successPulse: 0,
+                    plan: null,
+                    queue: [],
+                    history: [],
+                    completed: []
+                }
+            },
             combo: {
                 hits: 0,
                 timer: 0,
@@ -146,6 +172,7 @@
                 shakeTimer: 0,
                 blinkTimer: 0,
                 blinkVisible: true,
+                damageCue: null,
                 deltaTime: 1 / 60
             },
             environment: {

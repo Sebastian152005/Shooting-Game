@@ -17,6 +17,7 @@
                     highScore: this.readHighScore()
                 }))
                 this.applyWaveProfile()
+                this.initializeEncounterDirector?.()
 
                 this.initAudio()
                 Game.assets.preload()
@@ -71,7 +72,6 @@
                 if (this.isGameOver) return
                 this.hidePause()
                 this.isGameOver = true
-                this.releaseIncursion()
                 this.safeCorridor = null
                 this.pendingSpawns = []
                 for (const enemy of Object.values(this.enemies)) enemy.pendingAttack = null

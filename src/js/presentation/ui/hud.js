@@ -286,6 +286,33 @@
                 ctx.restore()
             },
 
+            drawEncounterDebug: function () {
+                if (!this.encounter?.debug || !this.encounterTelemetry) return
+                const data = this.encounterTelemetry()
+                const ctx = this.ctx
+                const width = Math.min(390, this.view.width - 24)
+                const x = (this.view.width - width) / 2
+                this.hudPanel(x, 10, width, 72, 'rgba(97,245,255,0.5)')
+                ctx.save()
+                ctx.font = 'bold 9px monospace'
+                ctx.fillStyle = '#BFFFFF'
+                ctx.textAlign = 'center'
+                ctx.fillText(`L${data.level}  ${data.encounter || 'legacy'}  ${data.phase || '-'}  SEED ${data.seed}`,
+                    this.view.width / 2, 25)
+                ctx.font = '8px monospace'
+                ctx.fillStyle = 'rgba(255,255,255,0.82)'
+                ctx.fillText(`${data.wave || '-'}  ${data.variant || '-'}`.slice(0, 62),
+                    this.view.width / 2, 39)
+                ctx.fillText(`ACTIVE ${data.activeEnemies}  THREAT ${data.estimatedThreat.toFixed(1)}/${data.threatBudget.toFixed(1)}  PENDING ${data.pendingSpawns}  PEAK ${data.timeSinceLastPeak === null ? '-' : data.timeSinceLastPeak.toFixed(1) + 's'}`,
+                    this.view.width / 2, 53)
+                ctx.fillText(Object.entries(data.archetypes).map(([role, count]) => `${role}:${count}`).join('  ') || 'field clear',
+                    this.view.width / 2, 66)
+                ctx.fillStyle = 'rgba(191,255,255,0.58)'
+                ctx.fillText(`RECENT ${data.recentEncounters.join(' | ') || '-'}`.slice(0, 70),
+                    this.view.width / 2, 77)
+                ctx.restore()
+            },
+
             updateScore: function () {
                 if (this.isGameOver) return
                 this.drawSafeCorridor()
@@ -421,6 +448,7 @@
                     ctx.fillText(this.bannerMessage || (isBoss ? '¡JEFE!' : recovering ? 'ZONA DESPEJADA' : 'NIVEL ' + this.difficulty), W / 2, H / 2)
                     ctx.restore()
                 }
+                this.drawEncounterDebug()
             },
 
         }

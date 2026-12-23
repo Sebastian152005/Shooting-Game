@@ -1,6 +1,6 @@
 # Auditoría final del estado actual
 
-Actualizada: 16 de octubre de 2026. Alcance: estructura, dependencias, lógica, recursos, interfaz, almacenamiento, servidor local y composición en Chromium.
+Actualizada: 23 de octubre de 2026. Alcance: estructura, dependencias, lógica, recursos, interfaz, almacenamiento, servidor local y composición en Chromium.
 
 ## Organización y código
 
@@ -10,6 +10,8 @@ Actualizada: 16 de octubre de 2026. Alcance: estructura, dependencias, lógica, 
 - Rutas actualizadas y fuente única de estilos CSS.
 - Reutilización de imágenes y medios, un solo bucle y protección ante diferencias negativas de tiempo.
 - Máquina de estados pura para el ciclo de oleadas y fixtures de prueba separadas de los casos de uso.
+- Director de encuentros liviano y declarativo para los niveles 1–4, con cola propia, telemetría opcional y retorno compatible al sistema clásico desde el nivel 5.
+- Semilla fresca por partida normal e inyectable en pruebas, variaciones deterministas controladas e historial antirrepetición de tres firmas con fallback seguro.
 - `GameSession` agrupado, puerto `InputState` compartido y controles táctiles accesibles.
 - Cápsulas de energía acumulable desde cero, pulso defensivo instantáneo contra proyectiles y meteoritos, primeros duelos de jefe limpios y ráfagas orbitales progresivas desde el tercero.
 - Energía ambiental independiente de enemigos, feedback sonoro diferenciado y meteoritos continuos con movimiento físico escalable.
@@ -18,8 +20,17 @@ Actualizada: 16 de octubre de 2026. Alcance: estructura, dependencias, lógica, 
 
 ## Regresiones comprobadas
 
-- Espera inicial, entradas escalonadas y separación de naves, incluso al reducir la ventana.
-- Patrulla, ondas, zigzag e incursiones diferenciadas con reservas de espacio.
+- Espera inicial, entradas escalonadas, preferencia por slots libres y fallback finito bajo alta ocupación.
+- Formación inicial ordenada en la banda superior; patrullas comunes con descenso continuo, progresivo y acotado incluso al rebotar o cruzarse.
+- Descenso de patrullas comunes perceptible a corto plazo, sin salto inicial y con mayor recorrido vertical seguro en el nivel 1.
+- Identidades diferenciadas en niveles 1–4: fundamentos arcade, formaciones móviles, cazadores y predicción con incursiones.
+- Identidad legible desde la primera micro-oleada de cada nivel, con especialistas adelantados en niveles 3 y 4.
+- Micro-oleadas con fases de introducción, práctica, sorpresa, combinación, clímax y alivio; filas, pinzas, diagonales, escalonados, ondas y flancos, además de variaciones controladas de lado, orientación, orden, separación, demora, cantidad y dirección.
+- Respiraciones internas de 0,5–1 s, clímax de al menos dos decisiones compatibles y alivio final exacto de 1,5 s.
+- Presupuesto de amenaza respetado, ataques incompatibles rechazados, variantes consecutivas no repetidas cuando existe alternativa y cola dirigida acotada.
+- Anticipación y resolución con señales sonoras ligeras; daño comunicado con color y dirección de procedencia sin texto invasivo.
+- Ondas, zigzag, incursiones, especialistas y jefes conservan sus trayectorias diferenciadas sin descenso aditivo.
+- Cola de refuerzos acotada y drenada durante ciclos repetidos de destrucción y reemplazo.
 - Perfiles de supervivientes conservados al subir de nivel.
 - Impactos continuos, consumo único de proyectiles y daño a ovnis visibles durante su entrada.
 - Avisos cancelables, huecos reservados y coordinación de cargas peligrosas.
@@ -32,9 +43,9 @@ Actualizada: 16 de octubre de 2026. Alcance: estructura, dependencias, lógica, 
 
 ## Evidencia
 
-`npm test`: **115 pruebas** —80 de regresión del juego, 5 de entrada, 3 de sesión, 7 de progresión, 4 de eventos ambientales, 2 del grafo ESM, 11 de estructura y 3 de servidor—, con escenarios determinados.
+`npm test`: **151 pruebas** —12 del director de encuentros, 101 de regresión del juego, 5 de entrada, 3 de sesión, 7 de progresión, 4 de eventos ambientales, 2 del grafo ESM, 14 de estructura y 3 de servidor—, con escenarios determinados. Incluye reproducibilidad con semilla explícita, diversidad sobre 24 semillas, ventana antirrepetición, temporización de respiración y alivio, telemetría y feedback, además de una simulación dirigida prolongada que cruza las cuatro identidades sin deadlock ni crecimiento ilimitado de colas.
 
-El ensayo Chromium recorre por HTTP el menú, ajustes, inicio, pausa, audio, controles táctiles accesibles, aparición y recolección ambiental de energía, sonidos diferenciados del pulso, caída continua y renderizado de meteoritos, jefe reforzado, combate, tamaño 360 × 780 con densidad 2, recompensa persistente, Game Over, reinicio y retorno al menú. Detecta excepciones JavaScript y recursos locales fallidos. Publica capturas únicamente cuando termina y registra el resultado en `tests/artifacts/browser-smoke-report.json`.
+El ensayo Chromium recorre por HTTP el menú, ajustes, inicio, pausa, audio, entradas, formación superior y descenso medible del nivel 1, movilidad del nivel 2, cazadores del nivel 3, predicción del nivel 4, presupuesto activo, cruce frontal de ovnis, reposición clásica de una baja, controles táctiles accesibles, aparición y recolección ambiental de energía, sonidos diferenciados del pulso, caída continua y renderizado de meteoritos, jefe reforzado, combate, tamaño 360 × 780 con densidad 2, recompensa persistente, Game Over, reinicio y retorno al menú. Ejecuta la ruta A por los niveles 1–4, la ruta B por los niveles 1–4 con capturas de cada apertura y clímax, y la ruta C por los niveles 1–2; las tres semillas producen rutas distintas y se mantienen bajo el presupuesto de amenaza. Detecta excepciones JavaScript y recursos locales fallidos. Publica capturas únicamente cuando termina y registra el resultado en `tests/artifacts/browser-smoke-report.json`.
 
 La ejecución final en Chrome 155 completó el recorrido sin excepciones JavaScript ni recursos locales fallidos. El runner desactiva Graphite y sus cachés persistentes para evitar el conflicto de `DawnGraphiteCache` observado en entornos aislados, y conserva un reporte independiente de cualquier fallo de infraestructura.
 

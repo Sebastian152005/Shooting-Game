@@ -162,21 +162,4 @@
             && Math.abs((Number(attack.x) || 0) - (Number(candidate.x) || 0)) < minimumSeparation)
     }
 
-    app.domain.enemyTrafficPlan = function (snapshot = {}) {
-        const actorIndex = Number(snapshot.actorIndex) || 0
-        const blockerIndex = Number(snapshot.blockerIndex) || 0
-        const actorCenter = Number(snapshot.actorCenter) || 0
-        const blockerCenter = Number(snapshot.blockerCenter) || 0
-        const maximumX = Math.max(0, Number(snapshot.maximumX) || 0)
-        const actorX = clamp(Number(snapshot.actorX) || 0, 0, maximumX)
-        let horizontalDirection = actorCenter <= blockerCenter ? -1 : 1
-        const clearance = Math.max(1, Number(snapshot.clearance) || 1)
-        if (horizontalDirection < 0 && actorX < clearance) horizontalDirection = 1
-        if (horizontalDirection > 0 && maximumX - actorX < clearance) horizontalDirection = -1
-        return Object.freeze({
-            yields: actorIndex > blockerIndex,
-            horizontalDirection,
-            verticalDirection: actorIndex % 2 === 0 ? -1 : 1
-        })
-    }
 }(globalThis.ShootingGame))

@@ -7,7 +7,8 @@ const path = require('node:path')
 // Browser APIs are controlled; no video, audio or real-time timer is required.
 function setup({ blockedStorage = false, storedScore = null, imageStatus = 'loading',
     width = 900, height = 540, pixelRatio = 1, audioPanel = false,
-    storageValues = new Map(), synthAudio = false, page = 'src/html/game.html', readyEnemies = true, seed = 42 } = {}) {
+    storageValues = new Map(), synthAudio = false, page = 'src/html/game.html', readyEnemies = true,
+    seed = 42, runSeed = null } = {}) {
     const frames = new Map()
     const listeners = new Map()
     let nextFrame = 1
@@ -119,6 +120,7 @@ function setup({ blockedStorage = false, storedScore = null, imageStatus = 'load
     if (storedScore !== null) storageValues.set('warInSpaceHS', storedScore)
     const seededMath = Object.create(Math)
     let randomState = seed >>> 0
+    let cryptoState = seed >>> 0
     seededMath.random = () => {
         randomState = (Math.imul(randomState, 1664525) + 1013904223) >>> 0
         return randomState / 4294967296
@@ -126,6 +128,11 @@ function setup({ blockedStorage = false, storedScore = null, imageStatus = 'load
     const sandbox = {
         Math: seededMath,
         window, document, Image: MockImage, Audio: Media,
+        crypto: { getRandomValues(values) {
+            cryptoState = (Math.imul(cryptoState, 22695477) + 1) >>> 0
+            values[0] = cryptoState
+            return values
+        } },
         performance: { now: () => 1 },
         localStorage: {
             getItem(key) { if (blockedStorage) throw Error('blocked'); return storageValues.get(key) ?? null },
@@ -154,6 +161,7 @@ function setup({ blockedStorage = false, storedScore = null, imageStatus = 'load
     const app = contextSandbox.ShootingGame
     const Game = app.game
     if (page === 'index.html') return { app, controls, record, listeners, storageValues }
+    if (runSeed !== null) Game.setEncounterSeed(runSeed)
     const { Bullet, Enemy, Boss } = Game.entities
     Game.configureEnemiesForTest = function () {
         Game.applyWaveProfile()
@@ -168,6 +176,9 @@ function setup({ blockedStorage = false, storedScore = null, imageStatus = 'load
     }
     // Most combat tests need an established formation. Intro is tested separately.
     function prepareCombat() {
+        Game.encounter.enabled = false
+        Game.encounter.active = false
+        Game.encounter.queue = []
         Game.waveStage = 'wave'
         Game.introRemaining = 0
         Game.pendingSpawns = []

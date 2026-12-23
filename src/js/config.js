@@ -14,13 +14,30 @@
             motion: Object.freeze({
                 waveAmplitude: 35, wavePeriod: 3.2, zigzagPeriod: 2.8,
                 diveHomeOffset: 8, diveRest: 0.9, diveDown: 1.1, diveHold: 0.2, diveReturn: 1.4,
-                transitionTime: 0.6, blockedTurnDelay: 0.25,
+                transitionTime: 0.6,
                 entryDuration: 1, entrySway: 28, bankResponse: 7,
                 lateralFastEntryMultiplier: 0.65, lateralSmoothEntryMultiplier: 0.95,
                 lateralEntryDepthRatio: 0.28,
-                trafficCommitDuration: 0.72, trafficLaneResponse: 3.2,
-                trafficLaneOffsetRatio: 1.15, trafficDeadlockDuration: 0.65,
-                trafficDeadlockStagger: 0.08
+                patrolDescentBaseSpeed: 4.2, patrolDescentSpeedPerLevel: 0.45,
+                patrolDescentMaxSpeed: 7.4
+            }),
+            encounters: Object.freeze({
+                debug: false,
+                defaultGroupSpacing: 0.38,
+                maximumQueuedSpawns: 18,
+                historyLimit: 12,
+                recentSignatureWindow: 3,
+                finalReliefDuration: 1.5,
+                cueDuration: 0.36,
+                successPulseDuration: 0.32,
+                threatBudgets: Object.freeze({ 1: 5.5, 2: 7, 3: 8, 4: 9.5 }),
+                roleThreat: Object.freeze({ pressure: 1, aggressor: 1.8, marksman: 2.2, controller: 2.8 }),
+                patternThreat: Object.freeze({ patrol: 0, sine: 0.35, zigzag: 0.55, diver: 0.9 }),
+                trackingThreat: 0.5,
+                incompatibleAttacks: Object.freeze([
+                    Object.freeze(['fan', 'tracking']),
+                    Object.freeze(['fan', 'aimed'])
+                ])
             }),
             intensity: Object.freeze({
                 cycleDuration: 18, buildupEnd: 0.3, assaultEnd: 0.72,
@@ -38,9 +55,11 @@
             firstBossLevel: 5,
             progression: Object.freeze({
                 maxEnemies: 10, maxEnemyBullets: 72, maxBulletSpeed: 6.2,
-                bossRecovery: 2, introDuration: 1.2, spawnSpacing: 0.55, minimumBossGap: 3,
+                bossRecovery: 2, introDuration: 1.2, spawnSpacing: 0.55,
+                spawnFallbackDelay: 0.8, minimumBossGap: 3,
                 enemySeparation: 12, enemyTopMargin: 78, enemyPlayerClearance: 160,
-                initialEnemyDepth: 0.3, normalEnemyDepth: 0.4, incursionEnemyDepth: 0.52,
+                initialFormationBandHeight: 72, initialFormationJitter: 4,
+                initialEnemyDepth: 0.36, normalEnemyDepth: 0.4, incursionEnemyDepth: 0.52,
                 incursionDepthPerLevel: 0.025, maximumIncursionDepth: 0.68,
                 bossBaseHp: 28, bossHpPerLevel: 2, bossHpPerDefeat: 6, bossMaxHp: 120,
                 bossShootInterval: 2.45, bossMinimumShootInterval: 1,

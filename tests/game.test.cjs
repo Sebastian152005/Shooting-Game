@@ -318,6 +318,8 @@ test('synthesized sounds route through the effects volume and mute channel', () 
     Game.playPulseActivationSound()
     Game.playOrbitalWarningSound()
     Game.playPulseImpactSound({ projectiles: 4, meteors: 1 })
+    Game.playEncounterCueSound('climax')
+    Game.playEncounterClearSound()
     for (const type of ['rapidfire', 'shield', 'triple', 'bomb']) Game.playPowerUpSound(type)
     const directOutputs = Game.audioCtx.nodes.filter(node => node.connections.includes(Game.audioCtx.destination))
     assert.deepEqual(directOutputs, [Game.effectsGain])
@@ -1491,7 +1493,7 @@ test('destroying a controller after firing preserves the refuge for surviving pr
     assert.equal(Game.enemies[3].shoot(), false)
 })
 
-test('first-level formations stay wholly in the upper 30 percent, including narrow screens and resize', () => {
+test('first-level formations stay within their configured upper depth, including narrow screens and resize', () => {
     for (const [width, height] of [[900, 540], [360, 540], [360, 780], [2560, 1080]]) {
         const { Game, app, resize } = setup({ readyEnemies: false, width, height })
         let visible = 0
@@ -1505,18 +1507,17 @@ test('first-level formations stay wholly in the upper 30 percent, including narr
                 const enemy = enemies[i]
                 assert.ok(enemy.y + enemy.height <= Game.view.height * app.config.progression.initialEnemyDepth + 0.000001,
                     'entry and patrol keep the entire ship above the introductory depth limit')
-                for (let j = i + 1; j < enemies.length; j++) {
-                    assert.equal(app.domain.formation.overlaps(enemy, enemies[j], 11.999), false)
-                }
             }
         }
         assert.ok(visible >= 2, 'the upper formation remains populated')
         resize(360, 540)
-        assert.ok(Object.values(Game.enemies).every(enemy => enemy.y + enemy.height <= Game.view.height * 0.3 + 0.000001))
+        assert.ok(Object.values(Game.enemies).every(enemy => enemy.y + enemy.height
+            <= Game.view.height * app.config.progression.initialEnemyDepth + 0.000001))
         Game.difficulty = 4
         Game.configureEnemiesForTest()
         assert.ok(Object.values(Game.enemies).some(enemy => enemy.role === 'aggressor'
-            && enemy.maxY > Game.view.height * 0.3 - enemy.height), 'deeper incursions remain unlocked later')
+            && enemy.maxY > Game.view.height * app.config.progression.initialEnemyDepth - enemy.height),
+        'deeper incursions remain unlocked later')
     }
 })
 
@@ -1548,7 +1549,7 @@ test('cold starts and restarts use a brief enemy-free intro without advancing di
     assert.equal(frames.size, 1)
 })
 
-test('overdue spawn reservations are staggered and remain reserved when the entrance is blocked', () => {
+test('overdue spawn reservations retry briefly and then use a non-blocking fallback', () => {
     const { Game, app } = setup({ readyEnemies: false })
     Game.waveStage = 'wave'
     Game.introRemaining = 0
@@ -1564,15 +1565,37 @@ test('overdue spawn reservations are staggered and remain reserved when the entr
     enemy.entryTargetX = 0
     enemy.entryY = bounds.top
     enemy.height = bounds.bottom - bounds.top
-    Game.updateSpawns(app.config.progression.spawnSpacing)
-    assert.equal(Game.pendingSpawns.length, 5, 'blocked entrance does not lose its reservation')
-    enemy.width = Game.config.enemySize.width
-    enemy.height = Game.config.enemySize.height
-    enemy.entering = false
-    enemy.y = bounds.bottom + app.config.progression.enemySeparation
-    Game.updateSpawns(0.01)
+    Game.pendingSpawns = [0]
+    Game.spawnCooldown = 0
+    Game.refreshEnemyCount()
+    Game.updateSpawns(app.config.progression.spawnFallbackDelay / 2)
+    assert.equal(Game.pendingSpawns.length, 1, 'a blocked reservation gets a short retry window')
+    Game.updateSpawns(app.config.progression.spawnFallbackDelay / 2 + 0.01)
     assert.equal(Object.keys(Game.enemies).length, 2)
-    assert.equal(Game.enemiesAlive, 6)
+    assert.equal(Game.pendingSpawns.length, 0, 'fallback drains the due reservation')
+    const arrival = Object.values(Game.enemies).find(candidate => candidate !== enemy)
+    Game.dt = 0.02
+    for (let frame = 0; frame < 160; frame++) arrival.update()
+    assert.equal(arrival.entering, false, 'entry always completes even across an occupied route')
+    assert.equal(Game.enemiesAlive, 2)
+})
+
+test('repeated destroy and replacement cycles keep pending spawns bounded and draining', () => {
+    const { Game } = setup({ readyEnemies: false })
+    Game.waveStage = 'wave'
+    Game.introRemaining = 0
+    Game.difficulty = 12
+    Game.configureEnemiesForTest()
+    Game.fillEnemySlots(0)
+    Game.advanceSpawnsForTest(15)
+    assert.equal(Object.keys(Game.enemies).length, Game.maxEnemies)
+    for (let cycle = 0; cycle < 30; cycle++) {
+        Object.values(Game.enemies)[cycle % Game.maxEnemies].die()
+        assert.ok(Game.pendingSpawns.length <= 1)
+        Game.advanceSpawnsForTest(4)
+        assert.equal(Object.keys(Game.enemies).length, Game.maxEnemies)
+        assert.equal(Game.pendingSpawns.length, 0)
+    }
 })
 
 test('arrivals reserve distinct landing slots and never remain suspended at the top', () => {
@@ -1595,15 +1618,112 @@ test('arrivals reserve distinct landing slots and never remain suspended at the 
     assert.ok(arrivals.every(enemy => enemy.y >= enemy.minY))
 })
 
-test('simulation keeps formations separated through combat, bosses, respawns and resize', () => {
+test('level one completes a coherent upper formation before patrol descent begins', () => {
+    const { Game, app } = setup({ readyEnemies: false, width: 900, height: 540 })
+    Game.waveStage = 'wave'
+    Game.introRemaining = 0
+    Game.pendingSpawns = []
+    Game.fillEnemySlots(0)
+    for (let elapsed = 0; elapsed < 10 && Game.pendingSpawns.length; elapsed += 0.05) {
+        Game.updateSpawns(0.05)
+    }
+    assert.equal(Object.keys(Game.enemies).length, Game.maxEnemies)
+    assert.equal(Game.pendingSpawns.length, 0)
+
+    Game.dt = 0.05
+    for (let frame = 0; frame < 30; frame++) {
+        for (const enemy of Object.values(Game.enemies)) {
+            if (enemy.entering) enemy.update()
+        }
+    }
+    const formation = Object.values(Game.enemies)
+    const ys = formation.map(enemy => enemy.y)
+    const xs = formation.map(enemy => enemy.x)
+    assert.ok(formation.every(enemy => !enemy.entering))
+    assert.ok(formation.every(enemy => enemy.role === 'pressure' && enemy.pattern === 'patrol'))
+    assert.ok(Math.max(...ys) - Math.min(...ys) <= app.config.progression.initialFormationJitter)
+    assert.ok(Math.max(...ys) + Game.config.enemySize.height
+        <= Game.config.progression.enemyTopMargin + Game.config.enemySize.height
+            + app.config.progression.initialFormationBandHeight)
+    assert.equal(new Set(xs.map(x => x.toFixed(3))).size, Game.maxEnemies,
+        'the opening wave uses distinct horizontal slots')
+})
+
+test('common patrol descent scales, caps and respects the existing player clearance limit', () => {
+    const { Game, Enemy, app } = setup({ readyEnemies: false })
+    Game.waveStage = 'wave'
+    Game.pendingSpawns = []
+    const createPatrol = (level, x = 120) => {
+        const enemy = new Enemy({ x, y: Game.config.progression.enemyTopMargin })
+        enemy.entering = false
+        enemy.role = 'pressure'
+        enemy.pattern = 'patrol'
+        enemy.profile = { ...enemy.profile, level }
+        enemy.shootInterval = 100000
+        Game.resetEnemyMotion(enemy)
+        return enemy
+    }
+    const base = createPatrol(1)
+    const scaled = createPatrol(6, 320)
+    const capped = createPatrol(100, 520)
+    const initial = [base.y, scaled.y, capped.y]
+    Game.moveEnemy(base, 1)
+    Game.moveEnemy(scaled, 1)
+    Game.moveEnemy(capped, 1)
+    assert.ok(Math.abs(base.y - initial[0] - app.config.motion.patrolDescentBaseSpeed) < 0.000001)
+    assert.ok(Math.abs(scaled.y - initial[1]
+        - (app.config.motion.patrolDescentBaseSpeed
+            + 5 * app.config.motion.patrolDescentSpeedPerLevel)) < 0.000001)
+    assert.ok(Math.abs(capped.y - initial[2] - app.config.motion.patrolDescentMaxSpeed) < 0.000001)
+
+    base.y = base.maxY - 0.25
+    Game.resetEnemyMotion(base)
+    Game.moveEnemy(base, 1)
+    assert.equal(base.y, base.maxY)
+    assert.ok(base.y + base.height <= Game.player.y - Game.config.progression.enemyPlayerClearance)
+})
+
+test('a horizontal edge reverses patrol direction without resetting its descent', () => {
+    const { Game, Enemy } = setup({ readyEnemies: false })
+    Game.waveStage = 'wave'
+    Game.pendingSpawns = []
+    const enemy = new Enemy({
+        x: Game.view.width - Game.config.enemySize.width - 0.1,
+        y: Game.config.progression.enemyTopMargin
+    })
+    enemy.entering = false
+    enemy.role = 'pressure'
+    enemy.pattern = 'patrol'
+    enemy.movingLeft = false
+    enemy.shootInterval = 100000
+    Game.resetEnemyMotion(enemy)
+    const startY = enemy.y
+    Game.moveEnemy(enemy, 0.1)
+    const bounceY = enemy.y
+    assert.equal(enemy.movingLeft, true)
+    assert.ok(bounceY > startY)
+    Game.moveEnemy(enemy, 0.1)
+    assert.ok(enemy.y > bounceY, 'descent continues after the horizontal bounce')
+})
+
+test('long-running simulation keeps population, queues and combat bounded through respawns and resize', () => {
     for (const seed of [1, 42, 2026]) {
         for (const [width, height] of [[360, 780], [900, 540], [2560, 1080]]) {
             const { Game, app, resize } = setup({ readyEnemies: false, width, height, seed })
             Game.player.invincibleTimer = 10000
             Game.shooting = true
             let visible = 0
+            let maximumPending = 0
+            let descentSamples = 0
+            const previousPatrolY = new Map()
             for (let step = 0; step < 1800; step++) {
-                if (step === 350) { Game.difficulty = 8; Game.configureEnemiesForTest(); Game.fillEnemySlots() }
+                if (step === 350) {
+                    Game.stopEncounterDirector()
+                    Game.encounter.enabled = false
+                    Game.difficulty = 8
+                    Game.configureEnemiesForTest()
+                    Game.fillEnemySlots()
+                }
                 if (step === 800) resize(360, 540)
                 if (step === 1100) resize(1920, 1080)
                 if (Game.boss && step % 200 === 0) Game.boss.die()
@@ -1615,6 +1735,13 @@ test('simulation keeps formations separated through combat, bosses, respawns and
                 assert.equal(Game.isGameOver, false)
                 const enemies = Object.values(Game.enemies)
                 visible = Math.max(visible, enemies.filter(enemy => !enemy.entering).length)
+                maximumPending = Math.max(maximumPending, Game.pendingSpawns.length)
+                for (const enemy of enemies) {
+                    if (enemy.entering || enemy.role !== 'pressure' || enemy.pattern !== 'patrol') continue
+                    const previousY = previousPatrolY.get(enemy.index)
+                    if (previousY !== undefined && enemy.y > previousY + 0.000001) descentSamples++
+                    previousPatrolY.set(enemy.index, enemy.y)
+                }
                 assert.ok(enemies.length + Game.pendingSpawns.length <= Game.maxEnemies)
                 assert.ok(Object.keys(Game.enemyBullets).length <= app.config.progression.maxEnemyBullets)
                 assert.ok(enemies.filter(enemy => enemy.pendingAttack).length
@@ -1626,14 +1753,12 @@ test('simulation keeps formations separated through combat, bosses, respawns and
                         ? enemy.x + enemy.width >= -app.config.progression.enemySeparation
                             && enemy.x <= Game.view.width + app.config.progression.enemySeparation
                         : enemy.x >= 0 && enemy.x + enemy.width <= Game.view.width + 0.000001)
-                    for (let j = i + 1; j < enemies.length; j++) {
-                        assert.equal(app.domain.formation.overlaps(enemy, enemies[j], app.config.progression.enemySeparation - 0.000001), false,
-                            'enemy bodies retain a visible margin, including during entry')
-                    }
                 }
             }
-            assert.ok(visible >= 3, 'separation must still allow a playable formation')
+            assert.ok(visible >= 3, 'the active formation remains populated')
+            assert.ok(maximumPending <= Game.maxEnemies, 'the queue never exceeds the population budget')
             assert.ok(Game.score > 0, 'the simulation includes shooting and defeated enemies')
+            assert.ok(descentSamples > 0, 'common patrol descent remains active during a long live simulation')
         }
     }
 })
@@ -1697,25 +1822,22 @@ test('opposite movement keys cancel at both edges and projectiles match their hi
     assert.equal(bullet.y + bullet.height, player.y)
 })
 
-test('visible UFOs take damage during entry and while waiting for a blocked lane at every level', () => {
+test('visible UFOs take damage throughout their non-blocking entry at every level', () => {
     for (const level of [1, 4, 8, 20, 50]) {
-        for (const blocked of [false, true]) {
-            const { Game, Enemy, Bullet } = setup({ readyEnemies: false })
-            Game.waveStage = 'wave'
-            Game.pendingSpawns = []
-            Game.difficulty = level
-            Game.configureEnemiesForTest()
-            const enemy = new Enemy({ x: 100, y: 20 })
-            assert.equal(enemy.entering, true)
-            if (blocked) Game.canMoveEnemy = () => false
-            const bullet = new Bullet(enemy.x + enemy.width / 2, 0)
-            bullet.y = enemy.y + enemy.height / 2
-            enemy.update()
-            assert.equal(enemy.dead, true, 'entry is not invulnerability, even when the descent is blocked')
-            assert.equal(Game.bullets[bullet.index], undefined)
-            assert.ok(Game.score > 0)
-            assert.equal(enemy.shoot(), false)
-        }
+        const { Game, Enemy, Bullet } = setup({ readyEnemies: false })
+        Game.waveStage = 'wave'
+        Game.pendingSpawns = []
+        Game.difficulty = level
+        Game.configureEnemiesForTest()
+        const enemy = new Enemy({ x: 100, y: 20 })
+        assert.equal(enemy.entering, true)
+        const bullet = new Bullet(enemy.x + enemy.width / 2, 0)
+        bullet.y = enemy.y + enemy.height / 2
+        enemy.update()
+        assert.equal(enemy.dead, true, 'entry is not invulnerability')
+        assert.equal(Game.bullets[bullet.index], undefined)
+        assert.ok(Game.score > 0)
+        assert.equal(enemy.shoot(), false)
     }
 })
 
@@ -1820,11 +1942,33 @@ test('unobstructed waves and zigzags use their full vertical range without clipp
                 : enemy.maxY - enemy.minY
             assert.ok(Math.max(...positions) - Math.min(...positions) > expectedRange * 0.95)
             assert.ok(repeated <= 2, 'curves do not flatten against height limits')
+            const expected = Game.rules.enemyMotion(pattern, enemy.motionTime, enemy.index,
+                enemy.minY, enemy.maxY, Game.config.motion)
+            assert.ok(Math.abs(enemy.y - expected.y) < 0.000001,
+                'special curves receive no additive patrol descent')
+            assert.equal(enemy.patrolDescentY, null)
         }
     }
 })
 
-test('blocked movement freezes its curve phase and resumes without skipping the vertical path', () => {
+test('specialists keep the original patrol curve without common descent', () => {
+    const { Game, Enemy } = setup({ readyEnemies: false })
+    Game.waveStage = 'wave'
+    Game.pendingSpawns = []
+    const specialist = new Enemy({ x: 100, y: 100 })
+    specialist.entering = false
+    specialist.role = 'aggressor'
+    specialist.pattern = 'patrol'
+    specialist.shootInterval = 100000
+    Game.resetEnemyMotion(specialist)
+    for (let step = 0; step < 100; step++) Game.moveEnemy(specialist, 0.02)
+    const expected = Game.rules.enemyMotion('patrol', specialist.motionTime, specialist.index,
+        specialist.minY, specialist.maxY, Game.config.motion)
+    assert.ok(Math.abs(specialist.y - expected.y) < 0.000001)
+    assert.equal(specialist.patrolDescentY, null)
+})
+
+test('overlapping enemies cannot freeze a curve phase or its vertical path', () => {
     const { Game, Enemy } = setup({ readyEnemies: false })
     Game.waveStage = 'wave'
     Game.pendingSpawns = []
@@ -1836,16 +1980,14 @@ test('blocked movement freezes its curve phase and resumes without skipping the 
     enemy.entering = false
     enemy.shootInterval = 100000
     Game.resetEnemyMotion(enemy)
+    const blocker = new Enemy({ x: 100, y: 100 })
+    blocker.entering = false
+    blocker.shootInterval = 100000
     Game.dt = 0.05
-    const canMove = Game.canMoveEnemy
-    Game.canMoveEnemy = () => false
     for (let step = 0; step < 30; step++) enemy.update()
-    assert.equal(enemy.motionTime, 0)
-    assert.equal(enemy.y, 100)
-    Game.canMoveEnemy = canMove
-    enemy.update()
-    assert.equal(enemy.motionTime, 0.05)
-    assert.ok(Math.abs(enemy.y - 100) < 5)
+    assert.ok(Math.abs(enemy.motionTime - 1.5) < 0.000001)
+    assert.notEqual(enemy.x, 100)
+    assert.notEqual(enemy.y, 100)
 })
 
 test('a wave can leave a vertically blocked lane and resume its curve instead of deadlocking', () => {
@@ -1872,12 +2014,12 @@ test('a wave can leave a vertically blocked lane and resume its curve instead of
     assert.ok(Math.max(...heights) - Math.min(...heights) > 50)
 })
 
-test('head-on patrols yield deterministically and keep moving instead of freezing together', () => {
-    const { Game, Enemy, app } = setup({ readyEnemies: false })
+test('head-on patrols cross and continue without yielding or reversing', () => {
+    const { Game, Enemy } = setup({ readyEnemies: false })
     Game.waveStage = 'wave'
     Game.pendingSpawns = []
-    const left = new Enemy({ x: 100, y: 78 })
-    const right = new Enemy({ x: 212, y: 78 })
+    const left = new Enemy({ x: 260, y: 78 })
+    const right = new Enemy({ x: 540, y: 78 })
     for (const enemy of [left, right]) {
         enemy.entering = false
         enemy.pattern = 'patrol'
@@ -1889,9 +2031,11 @@ test('head-on patrols yield deterministically and keep moving instead of freezin
     Game.dt = 0.02
     const directionChanges = new Map([[left, 0], [right, 0]])
     const previousDirections = new Map([[left, left.movingLeft], [right, right.movingLeft]])
-    for (let step = 0; step < 120; step++) {
+    let crossed = false
+    for (let step = 0; step < 180; step++) {
         left.update()
         right.update()
+        if (left.x + left.width / 2 > right.x + right.width / 2) crossed = true
         for (const enemy of [left, right]) {
             if (enemy.movingLeft !== previousDirections.get(enemy)) {
                 directionChanges.set(enemy, directionChanges.get(enemy) + 1)
@@ -1899,12 +2043,12 @@ test('head-on patrols yield deterministically and keep moving instead of freezin
             }
         }
     }
-    assert.ok(left.x > 100 && right.x > 212, 'the yielding ship clears the shared route')
-    assert.ok(directionChanges.get(left) <= 1 && directionChanges.get(right) <= 2,
-        'committed traffic decisions prevent visible left-right trembling')
-    assert.ok(left.motionTime > 2 && right.motionTime > 2)
-    assert.equal(app.domain.formation.overlaps(left, right,
-        app.config.progression.enemySeparation - 0.001), false)
+    assert.equal(crossed, true)
+    assert.ok(left.x > right.x, 'both ships continue through the crossing')
+    assert.equal(directionChanges.get(left), 0)
+    assert.equal(directionChanges.get(right), 0)
+    assert.ok(left.motionTime > 3 && right.motionTime > 3)
+    assert.ok(left.y > 78 && right.y > 78, 'both independent patrols descend while crossing')
 })
 
 test('early-level specialists cross a tactical lane instead of parking on it', () => {
@@ -1966,8 +2110,8 @@ test('live early combat keeps patrols moving while enemies choose independent sh
         'honest targeting still preserves sustained early combat pressure')
 })
 
-test('dense formations commit to traffic maneuvers without per-frame trembling', () => {
-    const { Game, app } = setup()
+test('a maximum population keeps every movement pattern advancing without traffic state', () => {
+    const { Game } = setup()
     Game.difficulty = 12
     Game.configureEnemiesForTest()
     Game.fillEnemySlots(0)
@@ -1978,6 +2122,7 @@ test('dense formations commit to traffic maneuvers without per-frame trembling',
         previousDirection: enemy.movingLeft,
         directionChanges: 0,
         startX: enemy.x,
+        startMotionTime: enemy.motionTime,
         previousX: enemy.x,
         previousY: enemy.y,
         stationaryFrames: 0,
@@ -1987,6 +2132,8 @@ test('dense formations commit to traffic maneuvers without per-frame trembling',
         const enemies = Object.values(Game.enemies)
         for (const enemy of enemies) {
             enemy.shootInterval = 100000
+            enemy.shootTimer = 0
+            enemy.pendingAttack = null
             enemy.update()
             const state = stats.get(enemy.index)
             if (enemy.movingLeft !== state.previousDirection) {
@@ -2000,23 +2147,17 @@ test('dense formations commit to traffic maneuvers without per-frame trembling',
             state.previousX = enemy.x
             state.previousY = enemy.y
         }
-        for (let left = 0; left < enemies.length; left++) {
-            for (let right = left + 1; right < enemies.length; right++) {
-                assert.equal(app.domain.formation.overlaps(enemies[left], enemies[right],
-                    app.config.progression.enemySeparation - 0.001), false)
-            }
-        }
     }
-    assert.ok(Array.from(stats.values()).every(state => state.directionChanges < 45),
-        'no ship reverses direction at frame-rate frequency')
-    assert.ok(Array.from(stats.values()).every(state => state.maximumStationaryFrames < 100),
-        'staggered right-of-way eventually releases every blocked ship')
-    assert.ok(Object.values(Game.enemies).some(enemy =>
-        Math.abs(enemy.x - stats.get(enemy.index).startX) > enemy.width),
-    'available ships continue traversing the formation while blocked ships hold steady')
+    assert.ok(Array.from(stats.values()).every(state => state.directionChanges < 12),
+        'direction changes come from viewport edges, not traffic jitter')
+    assert.ok(Array.from(stats.values()).every(state => state.maximumStationaryFrames < 16),
+        'no pattern remains stationary')
+    assert.ok(Object.values(Game.enemies).every(enemy =>
+        enemy.motionTime - stats.get(enemy.index).startMotionTime > 11.9))
+    assert.ok(Object.values(Game.enemies).every(enemy => !Object.hasOwn(enemy, 'trafficRemaining')))
 })
 
-test('incursions begin high, reserve one clear corridor and complete a deep descent and return', () => {
+test('incursions begin high, hold their own descent line and complete a deep return', () => {
     const { Game, Enemy, app } = setup({ readyEnemies: false })
     Game.waveStage = 'wave'
     Game.pendingSpawns = []
@@ -2035,54 +2176,51 @@ test('incursions begin high, reserve one clear corridor and complete a deep desc
     for (let step = 0; step < 200; step++) {
         diver.update()
         positions.push(diver.y)
-        if (Game.incursion) {
+        const state = Game.rules.enemyMotion(diver.pattern, diver.motionTime, diver.index,
+            diver.minY, diver.maxY, Game.config.motion)
+        if (state.diving) {
             if (descentX === null) descentX = diver.x
-            assert.equal(diver.x, descentX, 'the reserved descent stays in its corridor')
-            const intruder = { width: 100, height: 60 }
-            assert.equal(Game.canMoveEnemy(intruder, diver.x, diver.maxY), false)
+            assert.equal(diver.x, descentX, 'the dive keeps its own stable descent line')
         }
     }
     assert.ok(Math.max(...positions) - Math.min(...positions) >= 140, 'incursion is substantially deeper than a wave')
     assert.ok(Math.abs(diver.y - diver.homeY) < 1)
-    assert.equal(Game.incursion, null, 'return releases the corridor')
+    assert.equal(diver.diveX, null, 'return clears only the diver local descent state')
+    const expected = Game.rules.enemyMotion(diver.pattern, diver.motionTime, diver.index,
+        diver.minY, diver.maxY, Game.config.motion)
+    assert.ok(Math.abs(diver.y - expected.y) < 0.000001,
+        'the incursion receives no additive patrol descent')
+    assert.equal(diver.patrolDescentY, null)
     const incursionBottom = Game.enemyBounds(true, Game.difficulty).bottom
     assert.ok(positions.every(y => y + diver.height <= incursionBottom + 0.000001))
 })
 
-test('incursion reservations wait for blockers, freeze during pause and clear on death, resize, boss and restart', () => {
-    const { Game, Enemy, Boss, resize } = setup({ readyEnemies: false })
+test('overlapping incursions advance independently while pause still freezes simulation', () => {
+    const { Game, Enemy } = setup({ readyEnemies: false })
     Game.waveStage = 'wave'
     Game.pendingSpawns = []
     Game.difficulty = 4
     Game.configureEnemiesForTest()
     Game.enemyIndex = 3
-    const diver = new Enemy({ x: 100, y: 86 })
-    diver.entering = false
-    const blocker = new Enemy({ x: 100, y: 170 })
-    assert.equal(Game.reserveIncursion(diver), false)
-    blocker.x = 400
-    assert.equal(Game.reserveIncursion(diver), true)
-    Game.enemyIndex = 7
-    const other = new Enemy({ x: 600, y: 86 })
-    other.entering = false
-    assert.equal(Game.reserveIncursion(other), false)
-    const reservation = Game.incursion
+    const divers = [new Enemy({ x: 100, y: 86 }), new Enemy({ x: 100, y: 86 })]
+    for (const diver of divers) {
+        diver.pattern = 'diver'
+        diver.entering = false
+        diver.shootInterval = 100000
+        Game.resetEnemyMotion(diver)
+    }
+    Game.dt = 0.02
+    for (let step = 0; step < 100; step++) divers.forEach(diver => diver.update())
+    assert.ok(divers.every(diver => diver.motionTime > 1.9))
+    assert.ok(divers.every(diver => diver.y > diver.homeY + 40),
+        'both dives progress through the same occupied corridor')
+    const times = divers.map(diver => diver.motionTime)
     Game.pause()
     Game.updateWorld(1)
-    assert.equal(Game.incursion, reservation)
-    assert.equal(diver.motionTime, 0)
+    assert.deepEqual(divers.map(diver => diver.motionTime), times)
     Game.unPause()
-    diver.die()
-    assert.equal(Game.incursion, null)
-    assert.equal(Game.reserveIncursion(other), true)
-    resize(360, 540)
-    assert.equal(Game.incursion, null)
-    Game.enemies = { [other.index]: other }
-    assert.equal(Game.reserveIncursion(other), true)
-    Game.spawnBossForTest()
-    assert.equal(Game.incursion, null)
-    Game.init()
-    assert.equal(Game.incursion, null)
+    divers.forEach(diver => diver.update())
+    assert.ok(divers.every((diver, index) => diver.motionTime > times[index]))
 })
 
 test('normal level advancement preserves live fan charges, roles and birth-level height limits', () => {
@@ -2091,7 +2229,8 @@ test('normal level advancement preserves live fan charges, roles and birth-level
     Game.increaseDifficulty()
     assert.equal(original.profile.level, 1)
     resize(360, 540)
-    assert.equal(original.maxY + original.height, Game.view.height * 0.3)
+    assert.equal(original.maxY + original.height,
+        Game.view.height * Game.config.progression.initialEnemyDepth)
     Game.difficulty = 6
     Game.configureEnemiesForTest()
     Game.enemyAttackCooldown = 0

@@ -108,6 +108,7 @@ async function main() {
         const menuSoundSize = await evaluate("(() => { const r = document.getElementById('audioSettings').getBoundingClientRect(); return { width: r.width, height: r.height }; })()")
         await evaluate("document.querySelector('[data-music-volume]').value = '27'; document.querySelector('[data-music-volume]').dispatchEvent(new Event('input')); document.getElementById('btnPlay').click()")
         await waitFor('!!window.ShootingGame?.game')
+        await evaluate('window.ShootingGame.game.setEncounterSeed(1001)')
         const initial = await evaluate(`(() => { const g = window.ShootingGame.game; return { enemies: Object.keys(g.enemies).length,
             intro: g.waveStage, energy: g.energy, volume: g.audio.volume,
             introDuration: g.config.progression.introDuration,
@@ -162,6 +163,55 @@ async function main() {
             const bullet = new g.entities.Bullet(e.x + e.width / 2, 0);
             bullet.y = e.y + e.height / 2; e.update();
             return e.dead && !g.bullets[bullet.index]; })()`), true, 'visible entrants receive player damage')
+        await evaluate(`(() => { const g = window.ShootingGame.game;
+            g.player.shield = 1000; g.shooting = false; })()`)
+        await waitFor(`(() => { const g = window.ShootingGame.game; const enemies = Object.values(g.enemies);
+            return enemies.length >= 2 && enemies.every(e => !e.entering); })()`)
+        const formationState = await evaluate(`(() => { const g = window.ShootingGame.game;
+            const enemies = Object.values(g.enemies).sort((a, b) => a.index - b.index);
+            window.__runAVariants = [g.encounter.plan.variant];
+            window.__openingFormation = enemies.map(e => ({ index: e.index, x: e.x, y: e.y }));
+            window.__openingFormationAt = g.encounter.elapsed;
+            const ys = enemies.map(e => e.y);
+            return { count: enemies.length,
+                identity: g.encounter.identity, wave: g.encounter.currentId,
+                variant: g.encounter.currentVariant,
+                commonPatrol: enemies.every(e => e.role === 'pressure' && e.pattern === 'patrol'),
+                ySpan: Math.max(...ys) - Math.min(...ys),
+                upperBand: Math.max(...ys) + g.config.enemySize.height
+                    <= g.config.progression.enemyTopMargin + g.config.enemySize.height
+                        + g.config.progression.initialFormationBandHeight,
+                columns: new Set(enemies.map(e => e.x.toFixed(2))).size };
+        })()`)
+        assert.ok(formationState.count >= 2)
+        assert.equal(formationState.identity, 'arcade-fundamentals')
+        assert.ok(formationState.wave.startsWith('l1-opening-'))
+        assert.ok(formationState.variant.length > 0)
+        assert.equal(formationState.commonPatrol, true)
+        assert.ok(formationState.ySpan <= 12, 'level one lands in a coherent horizontal band')
+        assert.equal(formationState.upperBand, true)
+        assert.ok(formationState.columns >= 2)
+        const formationScreenshot = await command('Page.captureScreenshot', { format: 'png' })
+        screenshots.set('browser-level-one-formation.png', Buffer.from(formationScreenshot.data, 'base64'))
+        await waitFor('window.ShootingGame.game.encounter.elapsed >= window.__openingFormationAt + 2.05')
+        const descentState = await evaluate(`(() => { const g = window.ShootingGame.game;
+            const current = new Map(Object.values(g.enemies).map(e => [e.index, e]));
+            const pairs = window.__openingFormation.map(start => [start, current.get(start.index)]);
+            const deltas = pairs.map(([start, enemy]) => enemy ? enemy.y - start.y : 0);
+            return { allPresent: pairs.every(([, enemy]) => enemy),
+                allDescending: pairs.every(([start, enemy]) => enemy && (enemy.y > start.y || enemy.y === enemy.maxY)),
+                maxDescent: Math.max(...deltas),
+                horizontalMotion: pairs.some(([start, enemy]) => enemy && Math.abs(enemy.x - start.x) > 0.5),
+                withinLimits: pairs.every(([, enemy]) => enemy && enemy.y <= enemy.maxY) };
+        })()`)
+        assert.equal(descentState.allPresent, true)
+        assert.equal(descentState.allDescending, true)
+        assert.ok(descentState.maxDescent >= 8,
+            `common patrol descent must be visible; measured ${descentState.maxDescent}px`)
+        assert.equal(descentState.horizontalMotion, true)
+        assert.equal(descentState.withinLimits, true)
+        const descentScreenshot = await command('Page.captureScreenshot', { format: 'png' })
+        screenshots.set('browser-level-one-descent.png', Buffer.from(descentScreenshot.data, 'base64'))
         assert.equal(await evaluate(`(() => { const g = window.ShootingGame.game;
             const e = Object.values(g.enemies).find(e => !e.entering && e.role === 'pressure');
             g.enemyBullets = {}; g.safeCorridor = null;
@@ -170,6 +220,180 @@ async function main() {
             return fired && bullet.vx === 0 && !bullet.homing
                 && bullet.attackType === 'common' && bullet.color === g.config.enemyAttackColors.common;
         })()`), true, 'common UFOs keep periodic straight green pressure without a radar gate')
+        const levelTwoSetup = await evaluate(`(() => { const g = window.ShootingGame.game;
+            g.enemies = {}; g.enemyBullets = {}; g.bullets = {}; g.refreshEnemyCount();
+            g.increaseDifficulty();
+            const opening = g.encounter.plan.encounters[0]; window.__openingEncounterId = opening.id;
+            window.__runAVariants.push(g.encounter.plan.variant);
+            return { level: g.difficulty, identity: g.encounter.identity,
+                wave: opening.id, variant: opening.variant,
+                movingIdentity: opening.groups.some(group =>
+                    group.entry === 'alternating-sides' || group.pattern === 'sine') };
+        })()`)
+        assert.equal(levelTwoSetup.level, 2)
+        assert.equal(levelTwoSetup.identity, 'moving-formations')
+        assert.equal(levelTwoSetup.movingIdentity, true)
+        assert.ok(levelTwoSetup.variant.length > 0)
+        await waitFor(`(() => { const g = window.ShootingGame.game;
+            return Object.values(g.enemies).filter(e => e.encounterId === window.__openingEncounterId).length >= 2; })()`)
+        const levelTwoState = await evaluate(`(() => { const g = window.ShootingGame.game;
+            const enemies = Object.values(g.enemies).filter(e => e.encounterId === window.__openingEncounterId);
+            return { identity: g.encounter.identity, wave: g.encounter.currentId,
+                movingPattern: enemies.some(e => e.pattern === 'sine'),
+                lateralEntry: enemies.some(e => e.entryStartX < 0 || e.entryStartX > g.view.width),
+                underBudget: g.encounterTelemetry().estimatedThreat <= g.encounter.threatBudget };
+        })()`)
+        assert.equal(levelTwoState.identity, 'moving-formations')
+        assert.equal(levelTwoState.wave, levelTwoSetup.wave)
+        assert.equal(levelTwoState.movingPattern || levelTwoState.lateralEntry, true)
+        assert.equal(levelTwoState.underBudget, true)
+        const levelTwoScreenshot = await command('Page.captureScreenshot', { format: 'png' })
+        screenshots.set('browser-level-two-moving.png', Buffer.from(levelTwoScreenshot.data, 'base64'))
+        const levelThreeSetup = await evaluate(`(() => { const g = window.ShootingGame.game;
+            g.enemies = {}; g.enemyBullets = {}; g.refreshEnemyCount(); g.increaseDifficulty();
+            const opening = g.encounter.plan.encounters[0]; window.__openingEncounterId = opening.id;
+            window.__runAVariants.push(g.encounter.plan.variant);
+            return { level: g.difficulty, identity: g.encounter.identity,
+                wave: opening.id, variant: opening.variant,
+                hasHunter: opening.groups.some(group => group.role === 'aggressor') };
+        })()`)
+        assert.equal(levelThreeSetup.level, 3)
+        assert.equal(levelThreeSetup.identity, 'hunters')
+        assert.equal(levelThreeSetup.hasHunter, true)
+        await waitFor(`(() => Object.values(window.ShootingGame.game.enemies)
+            .some(e => e.encounterId === window.__openingEncounterId && e.role === 'aggressor'))()`)
+        assert.equal(await evaluate(`Object.values(window.ShootingGame.game.enemies)
+            .filter(e => e.encounterId === window.__openingEncounterId)
+            .some(e => e.role === 'aggressor')`), true)
+        const levelThreeScreenshot = await command('Page.captureScreenshot', { format: 'png' })
+        screenshots.set('browser-level-three-hunters.png', Buffer.from(levelThreeScreenshot.data, 'base64'))
+        const levelFourSetup = await evaluate(`(() => { const g = window.ShootingGame.game;
+            g.enemies = {}; g.enemyBullets = {}; g.refreshEnemyCount(); g.increaseDifficulty();
+            const opening = g.encounter.plan.encounters[0]; window.__openingEncounterId = opening.id;
+            window.__runAVariants.push(g.encounter.plan.variant);
+            return { level: g.difficulty, identity: g.encounter.identity,
+                wave: opening.id, variant: opening.variant,
+                hasMarksman: opening.groups.some(group => group.role === 'marksman'),
+                plansDive: g.encounter.plan.encounters.some(encounter =>
+                    encounter.groups.some(group => group.pattern === 'diver')) };
+        })()`)
+        assert.equal(levelFourSetup.level, 4)
+        assert.equal(levelFourSetup.identity, 'prediction-and-dives')
+        assert.equal(levelFourSetup.hasMarksman, true)
+        assert.equal(levelFourSetup.plansDive, true)
+        await waitFor(`(() => Object.values(window.ShootingGame.game.enemies)
+            .some(e => e.encounterId === window.__openingEncounterId && e.role === 'marksman'))()`)
+        const levelFourState = await evaluate(`(() => { const g = window.ShootingGame.game;
+            const enemies = Object.values(g.enemies).filter(e => e.encounterId === window.__openingEncounterId);
+            return { identity: g.encounter.identity, wave: g.encounter.currentId,
+                pressure: enemies.filter(e => e.role === 'pressure').length,
+                marksmen: enemies.filter(e => e.role === 'marksman').length,
+                underBudget: g.encounterTelemetry().estimatedThreat <= g.encounter.threatBudget };
+        })()`)
+        assert.deepEqual(levelFourState, { identity: 'prediction-and-dives', wave: levelFourSetup.wave,
+            pressure: 2, marksmen: 1, underBudget: true })
+        const levelFourScreenshot = await command('Page.captureScreenshot', { format: 'png' })
+        screenshots.set('browser-level-four-prediction.png', Buffer.from(levelFourScreenshot.data, 'base64'))
+        const reliefState = await evaluate(`(() => { const g = window.ShootingGame.game;
+            const breathIndex = g.encounter.plan.encounters.findIndex(item => item.phase === 'breath');
+            const breath = g.encounter.plan.encounters[breathIndex];
+            const next = g.encounter.plan.encounters[breathIndex + 1];
+            const relief = g.encounter.plan.encounters.at(-1);
+            g.encounter.elapsed = relief.at; g.updateEncounterDirector(0);
+            return { phase: g.encounter.currentPhase, queued: g.encounter.queue.length,
+                duration: g.config.difficultyInterval - relief.at,
+                breathDuration: next.at - breath.at };
+        })()`)
+        assert.equal(reliefState.phase, 'relief')
+        assert.equal(reliefState.queued, 0)
+        assert.equal(reliefState.duration, 1.5)
+        assert.ok(reliefState.breathDuration >= 0.5 && reliefState.breathDuration <= 1)
+        const validateSeededRun = async (label, seed, levels, captureClimaxes) => {
+            const route = []
+            for (const level of levels) {
+                const setup = await evaluate(`(() => { const g = window.ShootingGame.game;
+                    g.enemies = {}; g.enemyBullets = {}; g.bullets = {}; g.pendingSpawns = [];
+                    g.boss = null; g.bossActive = false; g.waveStage = 'wave'; g.paused = false;
+                    g.isGameOver = false; g.player.shield = 1000; g.shooting = false;
+                    g.spawnCooldown = 0; g.encounter.enabled = true;
+                    if (${level} === 1) g.setEncounterSeed(${seed});
+                    g.difficulty = ${level}; g.applyWaveProfile(); g.beginEncounterLevel(${level});
+                    const opening = g.encounter.plan.encounters[0];
+                    window.__openingEncounterId = opening.id; g.refreshEnemyCount();
+                    return { identity: g.encounter.identity, route: g.encounter.plan.variant,
+                        opening: opening.id, total: opening.groups.reduce((sum, group) => sum + group.count, 0) };
+                })()`)
+                route.push(setup.route)
+                await waitFor(`(() => { const g = window.ShootingGame.game;
+                    const opening = Object.values(g.enemies).filter(e => e.encounterId === window.__openingEncounterId);
+                    return opening.length >= Math.min(2, ${setup.total})
+                        && !g.encounter.queue.some(ticket => ticket.encounterId === window.__openingEncounterId)
+                        && opening.some(e => !e.entering); })()`)
+                const openingState = await evaluate(`(() => { const g = window.ShootingGame.game;
+                    const enemies = Object.values(g.enemies).filter(e => e.encounterId === window.__openingEncounterId);
+                    return { level: g.difficulty, identity: g.encounter.identity,
+                        classic: enemies.every(e => e.role === 'pressure' && e.pattern === 'patrol'),
+                        moving: enemies.some(e => e.pattern === 'sine'
+                            || e.entryStartX < 0 || e.entryStartX > g.view.width),
+                        hunter: enemies.some(e => e.role === 'aggressor'),
+                        prediction: enemies.some(e => e.role === 'marksman'),
+                        underBudget: g.encounterTelemetry().estimatedThreat <= g.encounter.threatBudget };
+                })()`)
+                assert.equal(openingState.underBudget, true)
+                if (level === 1) assert.equal(openingState.classic, true)
+                if (level === 2) assert.equal(openingState.moving, true)
+                if (level === 3) assert.equal(openingState.hunter, true)
+                if (level === 4) assert.equal(openingState.prediction, true)
+                const openingShot = await command('Page.captureScreenshot', { format: 'png' })
+                screenshots.set(`browser-run-${label}-level-${level}-opening.png`,
+                    Buffer.from(openingShot.data, 'base64'))
+
+                if (!captureClimaxes) continue
+                const climaxState = await evaluate(`(() => { const g = window.ShootingGame.game;
+                    const plan = g.encounter.plan;
+                    const climax = plan.encounters.find(item => item.phase === 'climax');
+                    const finishAt = climax.at + 2.8;
+                    while (g.encounter.elapsed < finishAt) {
+                        const dt = 0.05; g.dt = dt;
+                        g.updateEncounterDirector(dt); g.updateSpawns(dt);
+                        for (const enemy of Object.values(g.enemies)) {
+                            enemy.shootInterval = 100000; enemy.shootTimer = 0; enemy.pendingAttack = null;
+                            enemy.update();
+                        }
+                        for (const [id, enemy] of Object.entries(g.enemies)) {
+                            const source = plan.encounters.find(item => item.id === enemy.encounterId);
+                            if (source && source.phase !== 'climax'
+                                && g.encounter.elapsed > source.at + 1.35) delete g.enemies[id];
+                        }
+                        g.refreshEnemyCount();
+                    }
+                    for (const [id, enemy] of Object.entries(g.enemies)) {
+                        if (enemy.encounterId !== climax.id) delete g.enemies[id];
+                    }
+                    g.refreshEnemyCount(); g.drawScene();
+                    const enemies = Object.values(g.enemies);
+                    return { phase: g.encounter.currentPhase, active: enemies.length,
+                        roles: [...new Set(enemies.map(enemy => enemy.role))],
+                        patterns: [...new Set(enemies.map(enemy => enemy.pattern))],
+                        decisions: climax.decisionTags.length,
+                        underBudget: g.encounterTelemetry().estimatedThreat <= g.encounter.threatBudget };
+                })()`)
+                assert.equal(climaxState.phase, 'climax')
+                assert.ok(climaxState.active > 0)
+                assert.ok(climaxState.decisions >= 2)
+                assert.equal(climaxState.underBudget, true)
+                const climaxShot = await command('Page.captureScreenshot', { format: 'png' })
+                screenshots.set(`browser-run-${label}-level-${level}-climax.png`,
+                    Buffer.from(climaxShot.data, 'base64'))
+            }
+            return route
+        }
+        const runA = await evaluate('window.__runAVariants')
+        const runB = await validateSeededRun('b', 2202, [1, 2, 3, 4], true)
+        const runC = await validateSeededRun('c', 3303, [1, 2], false)
+        assert.notDeepEqual(runB, runA, 'run B must not repeat run A')
+        assert.notDeepEqual(runC, runA.slice(0, 2), 'run C must not repeat the opening of run A')
+        assert.notDeepEqual(runC, runB.slice(0, 2), 'run C must not repeat the opening of run B')
         const precisionState = await evaluate(`(() => { const g = window.ShootingGame.game;
             g.difficulty = 4; g.applyWaveProfile(); g.safeCorridor = null; g.enemyAttackCooldown = 0;
             for (const e of Object.values(g.enemies)) { e.pendingAttack = null; e.shootTimer = 0; }
@@ -198,14 +422,47 @@ async function main() {
         const precisionScreenshot = await command('Page.captureScreenshot', { format: 'png' })
         screenshots.set('browser-ufo-precision.png', Buffer.from(precisionScreenshot.data, 'base64'))
         await evaluate(`(() => { const g = window.ShootingGame.game;
+            g.stopEncounterDirector(); g.encounter.enabled = false;
             g.difficulty = 8; g.applyWaveProfile(); g.fillEnemySlots(); g.player.shield = 1000; g.shooting = true;
             window.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowLeft' })); })()`)
         await new Promise(resolve => setTimeout(resolve, 1200))
         await evaluate("window.dispatchEvent(new KeyboardEvent('keyup', { key: 'ArrowLeft' }))")
         await command('Emulation.setDeviceMetricsOverride', { width: 360, height: 780, deviceScaleFactor: 2, mobile: false })
         await new Promise(resolve => setTimeout(resolve, 150))
-        assert.equal(await evaluate(`(() => { const g = window.ShootingGame.game, f = window.ShootingGame.domain.formation;
-            const enemies = Object.values(g.enemies); return enemies.every((a,i) => enemies.slice(i+1).every(b => !f.overlaps(a,b,11.99))); })()`), true)
+        const movementState = await evaluate(`(() => { const g = window.ShootingGame.game;
+            g.pendingSpawns = []; g.enemies = {}; g.boss = null; g.waveStage = 'wave';
+            g.bullets = {}; g.enemyBullets = {}; g.shooting = false;
+            g.spawnCooldown = 0; g.refreshEnemyCount();
+            const left = new g.entities.Enemy({ x: 20, y: 78, roleHint: 'pressure' });
+            const right = new g.entities.Enemy({ x: 240, y: 78, roleHint: 'pressure' });
+            for (const [enemy, movingLeft] of [[left, false], [right, true]]) {
+                enemy.entering = false; enemy.pattern = 'patrol'; enemy.movingLeft = movingLeft;
+                enemy.shootInterval = 100000; enemy.shootTimer = 0; enemy.pendingAttack = null;
+                g.resetEnemyMotion(enemy);
+            }
+            g.dt = 0.02;
+            const initialY = [left.y, right.y];
+            let crossed = false;
+            for (let frame = 0; frame < 60; frame++) {
+                left.update(); right.update();
+                if (left.x + left.width / 2 > right.x + right.width / 2) crossed = true;
+            }
+            left.die();
+            for (let elapsed = 0; elapsed < 5; elapsed += 0.05) {
+                g.dt = 0.05; g.updateSpawns(g.dt);
+                for (const enemy of Object.values(g.enemies)) {
+                    enemy.shootInterval = 100000; enemy.shootTimer = 0; enemy.pendingAttack = null;
+                    enemy.update();
+                }
+            }
+            return { crossed, moving: right.motionTime > 1,
+                descending: left.y > initialY[0] && right.y > initialY[1],
+                trafficFree: !Object.hasOwn(right, 'trafficRemaining'),
+                pending: g.pendingSpawns.length, enemies: Object.keys(g.enemies).length };
+        })()`)
+        assert.deepEqual(movementState,
+            { crossed: true, moving: true, descending: true, trafficFree: true, pending: 0, enemies: 2 },
+            'browser gameplay permits crossings and drains a replacement without traffic state')
         const combatScreenshot = await command('Page.captureScreenshot', { format: 'png' })
         screenshots.set('browser-combat.png', Buffer.from(combatScreenshot.data, 'base64'))
         const bossState = await evaluate(`(() => { const g = window.ShootingGame.game;
@@ -390,7 +647,7 @@ async function main() {
         assert.deepEqual(errors, [], 'no uncaught JavaScript exceptions or missing local resources')
         for (const [name, image] of screenshots) fs.writeFileSync(path.join(artifacts, name), image)
         writeReport('passed', { screenshots: [...screenshots.keys()] })
-        console.log('Browser smoke passed: ESM over HTTP, menu, accessible touch controls, ambient energy, instant pulse impacts, meteor disintegration, dynamic boss crossfire, progressive boss orbital attacks, upgraded boss rendering, combat, resize, reward persistence, Game Over, restart and record.')
+        console.log('Browser smoke passed: three seeded encounter routes, level identities, openings, climaxes, relief, threat budgets, ESM over HTTP, combat, boss, resize, persistence, Game Over and restart.')
     } catch (error) {
         const diagnostic = browserDiagnostics(stderr)
         writeReport('failed', { error: error.message, diagnostic })

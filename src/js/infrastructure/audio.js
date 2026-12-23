@@ -45,6 +45,38 @@
                 return ac
             },
 
+            playEncounterCueSound: function (phase) {
+                const ac = this.resumeAudioContext(); if (!ac) return
+                const start = ac.currentTime
+                const base = phase === 'climax' ? 150 : 210
+                for (let index = 0; index < 2; index++) {
+                    const oscillator = ac.createOscillator(), gain = ac.createGain()
+                    const time = start + index * 0.12
+                    oscillator.connect(gain); gain.connect(Game.effectsGain)
+                    oscillator.type = 'triangle'
+                    oscillator.frequency.setValueAtTime(base + index * 65, time)
+                    oscillator.frequency.exponentialRampToValueAtTime(base * 0.72, time + 0.14)
+                    gain.gain.setValueAtTime(0.07, time)
+                    gain.gain.exponentialRampToValueAtTime(0.001, time + 0.16)
+                    oscillator.start(time); oscillator.stop(time + 0.17)
+                }
+            },
+
+            playEncounterClearSound: function () {
+                const ac = this.resumeAudioContext(); if (!ac) return
+                const start = ac.currentTime
+                for (const [index, frequency] of [659, 988].entries()) {
+                    const oscillator = ac.createOscillator(), gain = ac.createGain()
+                    const time = start + index * 0.07
+                    oscillator.connect(gain); gain.connect(Game.effectsGain)
+                    oscillator.type = 'sine'
+                    oscillator.frequency.setValueAtTime(frequency, time)
+                    gain.gain.setValueAtTime(0.065, time)
+                    gain.gain.exponentialRampToValueAtTime(0.001, time + 0.2)
+                    oscillator.start(time); oscillator.stop(time + 0.21)
+                }
+            },
+
             playLevelUpSound: function () {
                 const ac = this.resumeAudioContext(); if (!ac) return
                 const osc = ac.createOscillator(), gain = ac.createGain()

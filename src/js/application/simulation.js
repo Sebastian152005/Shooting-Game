@@ -15,6 +15,7 @@
                 if (this.paused || this.isGameOver) return
                 this.dt = dt
                 this.elapsedTime += dt
+                this.updateEncounterDirector?.(dt)
                 this.updateSpawns(dt)
                 this.updateProgression(dt)
                 this.updateWorldEvents?.(dt)
@@ -28,6 +29,10 @@
                 this.levelUpTimer = Math.max(0, this.levelUpTimer - dt)
                 this.shakeTimer = Math.max(0, this.shakeTimer - dt)
                 this.levelFlash = Math.max(0, this.levelFlash - dt * 2)
+                if (this.damageCue) {
+                    this.damageCue.remaining = Math.max(0, this.damageCue.remaining - dt)
+                    if (this.damageCue.remaining === 0) this.damageCue = null
+                }
 
                 for (const enemy of Object.values(this.enemies)) enemy.update()
                 if (this.boss) this.boss.update()

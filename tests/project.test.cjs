@@ -231,14 +231,6 @@ test('domain policies run without a browser, Game session, renderer or storage',
         [{ kind: 'tracking', x: 300 }, { kind: 'aimed', x: 210 }], 170), true)
     assert.equal(app.domain.hasSpecialAttackConflict({ kind: 'tracking', x: 200 },
         [{ kind: 'tracking', x: 400 }, { kind: 'aimed', x: 210 }], 170), false)
-    assert.deepEqual(JSON.parse(JSON.stringify(app.domain.enemyTrafficPlan({
-        actorIndex: 4, blockerIndex: 2, actorX: 250, actorCenter: 300,
-        blockerCenter: 360, maximumX: 800, clearance: 112
-    }))), { yields: true, horizontalDirection: -1, verticalDirection: -1 })
-    assert.equal(app.domain.enemyTrafficPlan({
-        actorIndex: 1, blockerIndex: 5, actorX: 250, actorCenter: 300,
-        blockerCenter: 360, maximumX: 800, clearance: 112
-    }).yields, false)
     assert.equal(JSON.stringify(config), configBefore)
     const occupied = [{ x: 0, y: 78, width: 100, height: 60 }]
     const before = JSON.stringify(occupied)
@@ -254,6 +246,12 @@ test('domain policies run without a browser, Game session, renderer or storage',
         [{ x: 0, y: 0, width: 100, height: 200 }], 0, true), null)
     assert.equal(app.domain.formation.findEntryRoute(routes,
         [{ x: 0, y: 0, width: 100, height: 200 }], 0, false).kind, 'side')
+    assert.equal(app.domain.formation.findFallbackEntryRoute(routes,
+        [{ x: 0, y: 0, width: 420, height: 200 }], 0, true).kind, 'top')
+    const fallback = app.domain.formation.findFallbackPosition({ width: 100, height: 60 },
+        { left: 0, right: 100, top: 0, bottom: 60 },
+        [{ x: 0, y: 0, width: 100, height: 60 }], { x: 0, y: 0 }, 12)
+    assert.deepEqual(JSON.parse(JSON.stringify(fallback)), { x: 0, y: 0, width: 100, height: 60 })
     assert.equal(JSON.stringify(occupied), before)
 })
 

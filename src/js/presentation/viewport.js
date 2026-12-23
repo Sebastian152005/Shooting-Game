@@ -29,7 +29,6 @@
 
                 if (!previous || !this.player) return
                 this.cancelFanOnResize()
-                this.releaseIncursion()
                 const scaleX = this.view.width / previous.width
                 const scaleY = this.view.height / previous.height
                 this.player.x = Math.max(0, Math.min(this.view.width - this.player.width,

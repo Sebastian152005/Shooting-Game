@@ -3,7 +3,57 @@
         const config = Game.config.progression
         const formation = Game.rules.formation
         const stages = Game.rules.WAVE_STAGES
-        const entryPath = (landing, size, occupied, allowedKinds, lateralSide, routeSway) => {
+        const initialFormationTarget = (index, size, bounds, total) => {
+            const width = bounds.right - bounds.left
+            const maximumColumns = Math.max(1,
+                Math.floor((width + config.enemySeparation) / (size.width + config.enemySeparation)))
+            const columns = Math.max(1, Math.min(total, maximumColumns))
+            const slot = index % Math.max(1, total)
+            const column = slot % columns
+            const row = Math.floor(slot / columns)
+            const gutter = Math.max(0, (width - columns * size.width) / (columns + 1))
+            const jitter = (slot % 3) * config.initialFormationJitter / 2
+            return {
+                x: bounds.left + gutter + column * (size.width + gutter),
+                y: Math.min(bounds.bottom - size.height,
+                    bounds.top + row * (size.height + config.enemySeparation) + jitter)
+            }
+        }
+        const choreographedTarget = (ticket, size, bounds, lateralTravel) => {
+            const count = Math.max(1, ticket.count || 1)
+            const slot = Math.max(0, ticket.slot || 0)
+            const availableWidth = Math.max(0, bounds.right - bounds.left - size.width)
+            const availableHeight = Math.max(0, bounds.bottom - bounds.top - size.height)
+            const ratio = (slot + 1) / (count + 1)
+            let x = bounds.left + availableWidth * ratio
+            let y = bounds.top
+            if (ticket.formation === 'center') x = bounds.left + availableWidth / 2
+            if (ticket.formation === 'flank') {
+                x = ticket.entry === 'right'
+                    ? bounds.right - size.width - lateralTravel
+                    : bounds.left + lateralTravel
+            }
+            if (ticket.formation === 'pinch') {
+                x = ticket.entry === 'right'
+                    ? bounds.right - size.width - lateralTravel
+                    : bounds.left + lateralTravel
+                y += Math.min(availableHeight, slot * 14)
+            }
+            if (ticket.formation === 'diagonal-down') {
+                y += Math.min(availableHeight, slot * Math.min(24, availableHeight / Math.max(1, count - 1)))
+            }
+            if (ticket.formation === 'diagonal-up') {
+                y += Math.min(availableHeight,
+                    (count - slot - 1) * Math.min(24, availableHeight / Math.max(1, count - 1)))
+            }
+            if (ticket.formation === 'staggered') y += Math.min(availableHeight, (slot % 2) * 24)
+            if (ticket.formation === 'wave-row') y += Math.min(availableHeight, (slot % 2) * 14)
+            return {
+                x: Math.max(bounds.left, Math.min(bounds.right - size.width, x)),
+                y: Math.max(bounds.top, Math.min(bounds.bottom - size.height, y))
+            }
+        }
+        const entryPath = (landing, size, occupied, allowedKinds, lateralSide, routeSway, fallback = false) => {
             const margin = config.enemySeparation
             const sway = Math.max(0, Number(routeSway) || 0)
             const lateralEntryActive = occupied.some(other => other.entering && other.entryKind === 'side')
@@ -52,7 +102,9 @@
             ]
             const availableRoutes = routes.filter(route => allowedKinds.includes(route.kind)
                 && (route.kind !== 'side' || !lateralSide || route.side === lateralSide))
-            return formation.findEntryRoute(availableRoutes, occupied, margin, lateralEntryActive)
+            return fallback
+                ? formation.findFallbackEntryRoute(availableRoutes, occupied, margin, lateralEntryActive)
+                : formation.findEntryRoute(availableRoutes, occupied, margin, lateralEntryActive)
         }
         return {
             enemyBounds: function (aggressive = false, level = this.difficulty) {
@@ -67,25 +119,6 @@
                 const bottomY = Math.max(top, Math.min(playerY - config.enemyPlayerClearance,
                     this.view.height * depth - height))
                 return { left: 0, right: this.view.width, top, bottom: bottomY + height }
-            },
-
-            canMoveEnemy: function (actor, x, y) {
-                const proposed = { x, y, width: actor.width, height: actor.height }
-                if (this.incursion && this.incursion.owner !== actor
-                    && formation.overlaps(proposed, this.incursion.path, config.enemySeparation)) return false
-                return !Object.values(this.enemies).some(other => {
-                    if (other === actor || other.dead) return false
-                    if (formation.overlaps(proposed, other, config.enemySeparation)) return true
-                    if (!actor.entering && other.entering && other.entryPathBounds
-                        && formation.overlaps(proposed, other.entryPathBounds, config.enemySeparation)) return true
-                    // An arriving UFO owns its landing slot before it becomes
-                    // visible. Patrols cannot drift into that reserved lane.
-                    const landing = !actor.entering && other.entering && Number.isFinite(other.entryTargetX)
-                        && Number.isFinite(other.entryY)
-                        ? { x: other.entryTargetX, y: other.entryY, width: other.width, height: other.height }
-                        : null
-                    return landing ? formation.overlaps(proposed, landing, config.enemySeparation) : false
-                })
             },
 
             enemyLandingReservations: function () {
@@ -121,12 +154,26 @@
                     return
                 }
                 this.spawnCooldown = Math.max(0, this.spawnCooldown - dt)
-                this.pendingSpawns = this.pendingSpawns.map(delay => Math.max(0, delay - dt))
+                this.pendingSpawns = this.pendingSpawns.map(delay => delay - dt)
                 if (this.waveStage !== stages.WAVE || this.spawnCooldown > 0) return
-                const index = this.pendingSpawns.findIndex(delay => delay === 0)
+                if (this.encounter?.active) {
+                    const ticket = this.nextEncounterSpawn()
+                    if (!ticket) return
+                    const overdue = Math.max(0, this.encounter.elapsed - ticket.readyAt)
+                    if (this.trySpawnEnemy(ticket, overdue)) this.consumeEncounterSpawn(ticket)
+                    return
+                }
+                const index = this.pendingSpawns.findIndex(delay => delay <= 0)
                 if (index < 0) return
+                if (this.trySpawnEnemy(null, Math.max(0, -this.pendingSpawns[index]))) {
+                    this.pendingSpawns.splice(index, 1)
+                    this.refreshEnemyCount()
+                }
+            },
+
+            trySpawnEnemy: function (ticket = null, overdue = 0) {
                 const size = Game.config.enemySize
-                const preferredRole = this.rules.variedEnemyRolePreference(
+                const preferredRole = ticket?.role || this.rules.variedEnemyRolePreference(
                     this.waveProfile, this.enemyIndex, this.bossCount)
                 const activeRoles = Object.values(this.enemies)
                     .filter(enemy => !enemy.dead)
@@ -134,49 +181,80 @@
                 const entryRole = this.rules.canAssignEnemyRole(preferredRole, activeRoles,
                     this.maxEnemies, config.maxSpecialistsPerRole, config.minimumCommonEnemies)
                     ? preferredRole : 'pressure'
-                const allowedEntryKinds = this.rules.enemyEntryKindsForRole(this.waveProfile, entryRole)
-                const lateralSide = entryRole === 'aggressor' ? this.nextLateralEntrySide : null
+                if (ticket && entryRole !== ticket.role) return false
+                const directedSide = ticket && ['left', 'right'].includes(ticket.entry) ? ticket.entry : null
+                const allowedEntryKinds = directedSide
+                    ? ['side']
+                    : ticket?.entry === 'top' ? ['top']
+                        : this.rules.enemyEntryKindsForRole(this.waveProfile, entryRole)
+                const lateralSide = directedSide
+                    || (entryRole === 'aggressor' ? this.nextLateralEntrySide : null)
                 const signature = this.rules.enemyArchetypeSignature(entryRole)
                 const routeSway = Game.config.motion.entrySway * signature.entrySwayScale
                 // Preserve the proven formation geometry even when the visible
                 // archetype order is shuffled. Role variety must never consume
                 // or deadlock a landing slot.
-                const placementRole = this.rules.enemyRolePreference(this.waveProfile, this.enemyIndex)
-                const pattern = this.waveProfile.patterns[this.enemyIndex % this.waveProfile.patterns.length]
+                const placementRole = ticket?.role
+                    || this.rules.enemyRolePreference(this.waveProfile, this.enemyIndex)
+                const pattern = ticket?.pattern
+                    || this.waveProfile.patterns[this.enemyIndex % this.waveProfile.patterns.length]
                 const bounds = this.enemyBounds(['aggressor', 'marksman'].includes(placementRole) || pattern === 'diver', this.waveProfile.level)
+                const initialFormation = this.waveProfile.level === 1
+                    && entryRole === 'pressure' && pattern === 'patrol'
+                const placementBounds = initialFormation ? {
+                    ...bounds,
+                    bottom: Math.min(bounds.bottom,
+                        bounds.top + size.height + config.initialFormationBandHeight)
+                } : bounds
                 const lateralTravel = Math.min((bounds.right - bounds.left - size.width) / 2,
                     Math.max(size.width + config.enemySeparation,
                         this.view.width * Game.config.motion.lateralEntryDepthRatio))
                 const sideLandingX = lateralSide === 'left'
                     ? bounds.left + lateralTravel
                     : bounds.right - size.width - lateralTravel
-                const preferred = {
-                    x: entryRole === 'aggressor'
-                        ? sideLandingX
-                        : this.random(0, Math.max(1, this.view.width - size.width)),
-                    y: this.random(bounds.top, Math.max(bounds.top + 1, bounds.bottom - size.height + 1))
-                }
+                const preferred = ticket
+                    ? choreographedTarget(ticket, size, placementBounds, lateralTravel)
+                    : initialFormation
+                    ? initialFormationTarget(this.enemyIndex, size, placementBounds, this.maxEnemies)
+                    : {
+                        x: entryRole === 'aggressor'
+                            ? sideLandingX
+                            : this.random(0, Math.max(1, this.view.width - size.width)),
+                        y: this.random(bounds.top, Math.max(bounds.top + 1, bounds.bottom - size.height + 1))
+                    }
                 const occupied = Object.values(this.enemies).filter(enemy => !enemy.dead)
                 const reservations = this.enemyLandingReservations()
                 let route = null
-                const landing = formation.findPosition(size, bounds, reservations, preferred,
+                let landing = formation.findPosition(size, placementBounds, reservations, preferred,
                     config.enemySeparation, candidate => {
                         route = entryPath(candidate, size, occupied, allowedEntryKinds, lateralSide, routeSway)
                         return route !== null
                     })
-                // Keep the reservation until a complete landing slot exists.
-                // This prevents two ships from descending into the same place
-                // and leaving the later one visibly suspended at the top.
-                if (!landing) return
-                route = entryPath(landing, size, occupied, allowedEntryKinds, lateralSide, routeSway)
-                if (!route) return
+                let fallback = false
+                if (!landing && overdue >= config.spawnFallbackDelay) {
+                    // Separation is a spawn preference, never a progress gate.
+                    // After a short retry window, pick the least crowded slot
+                    // and route so a reserved reinforcement cannot wait forever.
+                    fallback = true
+                    landing = formation.findFallbackPosition(size, placementBounds, reservations,
+                        preferred, config.enemySeparation)
+                    if (landing) {
+                        route = entryPath(landing, size, occupied, allowedEntryKinds,
+                            lateralSide, routeSway, true)
+                    }
+                }
+                if (!landing) return false
+                route = route || entryPath(landing, size, occupied, allowedEntryKinds,
+                    lateralSide, routeSway, fallback)
+                if (!route) return false
                 const entrance = { x: route.start.x, y: route.start.y, width: size.width, height: size.height }
                 const entranceOccupied = Object.values(this.enemies).some(enemy => enemy.entering && !enemy.dead
                     && formation.overlaps(entrance, enemy, config.enemySeparation))
                 // Vertically separated landing slots may share a column, but
-                // their ships must still enter that column one after another.
-                if (entranceOccupied) return
-                this.pendingSpawns.splice(index, 1)
+                // their ships prefer to enter that column one after another.
+                // The fallback is deliberately non-blocking; entry motion will
+                // complete even if two visual paths cross.
+                if (entranceOccupied && !fallback) return false
                 new this.entities.Enemy({
                     x: route.start.x,
                     y: route.start.y,
@@ -186,13 +264,17 @@
                     entrySway: route.sway,
                     entryKind: route.kind,
                     entryPathBounds: route.path,
-                    roleHint: entryRole
+                    roleHint: entryRole,
+                    patternHint: pattern,
+                    movingLeft: ticket?.movingLeft,
+                    encounterId: ticket?.encounterId || null
                 })
-                if (route.kind === 'side') {
+                if (route.kind === 'side' && !directedSide) {
                     this.nextLateralEntrySide = route.side === 'left' ? 'right' : 'left'
                 }
                 this.spawnCooldown = config.spawnSpacing
                 this.refreshEnemyCount()
+                return true
             },
 
             separateEnemiesAfterResize: function () {

@@ -19,6 +19,32 @@
                     0, 0, this.view.width, this.view.height)
             },
 
+            drawDamageCue: function () {
+                const cue = this.damageCue
+                if (!cue) return
+                const ctx = this.ctx
+                const strength = Math.max(0, Math.min(1, cue.remaining / cue.duration))
+                const playerCenter = this.player.x + this.player.width / 2
+                const direction = cue.sourceX < playerCenter ? -1 : 1
+                const markerX = playerCenter + direction * (this.player.width / 2 + 18)
+                const markerY = this.player.y + this.player.height / 2
+                ctx.save()
+                ctx.globalAlpha = 0.2 + strength * 0.55
+                ctx.strokeStyle = cue.color
+                ctx.shadowColor = cue.color
+                ctx.shadowBlur = 18
+                ctx.lineWidth = 3
+                ctx.strokeRect(3, 3, this.view.width - 6, this.view.height - 6)
+                ctx.fillStyle = cue.color
+                ctx.beginPath()
+                ctx.moveTo(markerX, markerY)
+                ctx.lineTo(markerX - direction * 13, markerY - 9)
+                ctx.lineTo(markerX - direction * 13, markerY + 9)
+                ctx.closePath()
+                ctx.fill()
+                ctx.restore()
+            },
+
             drawScene: function () {
                 const ctx = this.ctx
                 this.clear()
@@ -54,6 +80,7 @@
                     ctx.restore()
                 }
                 ctx.restore()
+                this.drawDamageCue()
                 if (this.levelFlash > 0) {
                     ctx.save()
                     ctx.globalAlpha = this.levelFlash * 0.3

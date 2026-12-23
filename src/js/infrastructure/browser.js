@@ -3,7 +3,15 @@
         return Object.freeze({
             requestFrame: callback => window.requestAnimationFrame(callback),
             cancelFrame: id => window.cancelAnimationFrame(id),
-            now: () => performance.now()
+            now: () => performance.now(),
+            runSeed: () => {
+                const values = new Uint32Array(1)
+                if (globalThis.crypto?.getRandomValues) {
+                    globalThis.crypto.getRandomValues(values)
+                    return values[0]
+                }
+                return (Date.now() ^ Math.floor(performance.now() * 1000)) >>> 0
+            }
         })
     }
 
